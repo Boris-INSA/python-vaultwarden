@@ -26,13 +26,9 @@ class TestBitwardenModels(unittest.TestCase):
         payload = self.read_json_payload(
             "tests/fixtures/test-organization/users_camel.json"
         )
-        users = (
-            ResplistBitwarden[OrganizationUserDetails]
-            .model_validate_json(
-                payload,
-                context={"parent_id": "cda840d2-1de0-4f31-bd49-b30dacd7e8b0"},
-            )
-            .model_validate_json(payload)
+        users = ResplistBitwarden[OrganizationUserDetails].model_validate_json(
+            payload,
+            context={"parent_id": "cda840d2-1de0-4f31-bd49-b30dacd7e8b0"},
         )
         assert len(users.Data) == 2
         assert users.Data[0].Email == "test-account@example.com"
