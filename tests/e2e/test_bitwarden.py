@@ -319,8 +319,7 @@ class BitwardenBaseTests:
         )
 
         self.organization.rename_collection(
-            "test-collection-2",
-            "test-collection-3"
+            "test-collection-2", "test-collection-3"
         )
 
         coll2 = self.organization.collection("test-collection-2")
@@ -329,8 +328,7 @@ class BitwardenBaseTests:
         self.assertIsNotNone(coll3)
 
         self.organization.rename_collection(
-            "test-collection-3",
-            "test-collection-2"
+            "test-collection-3", "test-collection-2"
         )
 
     def test_collection_acl(self):
@@ -524,7 +522,7 @@ class BitwardenBaseTests:
         # remove_collection_user_acl
         self.organization.remove_collection_user_acl(
             collectionname="test-collection",
-            username="test-account-2@example.com"
+            username="test-account-2@example.com",
         )
         self.assertRaisesRegex(
             ValueError,
