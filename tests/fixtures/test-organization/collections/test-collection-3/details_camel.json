@@ -1,0 +1,42 @@
+{
+  "continuationToken": null,
+  "data": [
+    {
+      "assigned": true,
+      "defaultUserCollectionEmail": null,
+      "externalId": null,
+      "groups": [
+        {
+          "hidePasswords": false,
+          "id": "005e2a7a-4317-479b-b82a-d5ce0ef136ee",
+          "manage": false,
+          "readOnly": false
+        },
+        {
+          "hidePasswords": true,
+          "id": "750fd246-f9f7-4155-8a87-408f9f30c1e6",
+          "manage": false,
+          "readOnly": true
+        }
+      ],
+      "hidePasswords": false,
+      "id": "3c73f14f-5a01-4016-98bb-9605146a1a49",
+      "manage": true,
+      "name": "2.BAmDmm2lUIHTYI7+Dsvx+A==|cEg/9MXwlHsR1JZU0j7mJA==|6QOYBk/KmnU5kA8vK+KHIYoHWVvdhZo4981UjVZGzk0=",
+      "object": "collectionAccessDetails",
+      "organizationId": "cda840d2-1de0-4f31-bd49-b30dacd7e8b0",
+      "readOnly": false,
+      "type": 0,
+      "unmanaged": false,
+      "users": [
+        {
+          "hidePasswords": false,
+          "id": "7f009002-3a23-4880-985c-d9c351192820",
+          "manage": false,
+          "readOnly": true
+        }
+      ]
+    }
+  ],
+  "object": "list"
+}

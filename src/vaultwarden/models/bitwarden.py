@@ -377,11 +377,56 @@ class UserCollection(CollectionAccess):
         return v
 
 
+class Group(BitwardenBaseModel):
+    Id: UUID | None
+    OrganizationId: UUID | None = Field(None, validate_default=True)
+    Name: str
+    ExternalId: str | None = None
+    AccessAll: bool | None = None
+    CreationDate: datetime.datetime | None = None
+    RevisionDate: datetime.datetime | None = None
+
+
+class CollectionGroup(CollectionAccess):
+    CollectionId: UUID | None = Field(None, validate_default=True)
+    GroupId: UUID | None = Field(
+        None,
+        validation_alias=AliasChoices("id", "Id"),
+        serialization_alias="id",
+    )
+
+    @field_validator("CollectionId")
+    @classmethod
+    def set_id(cls, v, info: FieldValidationInfo):
+        if v is None and info.context is not None:
+            return info.context.get("parent_id")
+        return v
+
+
+class GroupDetails(Group):
+    Collections: list[CollectionGroup] = Field(
+        default_factory=list[CollectionGroup],
+        validate_default=True,
+    )
+    Users: list[UUID] = Field(
+        default_factory=list[CollectionGroup],
+        validate_default=True,
+    )
+
+
 class OrganizationCollection(BitwardenBaseModel):
     Id: UUID | None = None
     OrganizationId: UUID | None = Field(None, validate_default=True)
     Name: str
     ExternalId: str | None = None
+    Users: list[CollectionUser] = Field(
+        default_factory=list[CollectionUser],
+        validate_default=True,
+    )
+    Groups: list[CollectionGroup] = Field(
+        default_factory=list[CollectionGroup],
+        validate_default=True,
+    )
 
     @field_validator("OrganizationId")
     @classmethod
@@ -390,6 +435,10 @@ class OrganizationCollection(BitwardenBaseModel):
             return info.context.get("parent_id")
         return v
 
+    # Kept as is for compatibility, as there's a minor difference between
+    # self.Users and self.users()
+    # - self.Users return all users, including the collection owner
+    # - self.users() return all users, excluding the collection owner
     def users(self) -> list[CollectionUser]:
         resp = self.api_client.api_request(
             "GET",
@@ -401,6 +450,7 @@ class OrganizationCollection(BitwardenBaseModel):
             context={"parent_id": self.Id, "client": self.api_client},
         )
 
+    # Kept for API compatibility
     def set_users(
         self,
         users: list[CollectionUser] | list[UUID],
@@ -592,6 +642,7 @@ class Organization(BitwardenBaseModel):
     Object: str | None
     _collections: list[OrganizationCollection] | None = None
     _users: list[OrganizationUserDetails] | None = None
+    _groups: list[GroupDetails] | None = None
     _ciphers: list[CipherDetails] | None = None
 
     @field_validator("Id")
@@ -692,6 +743,23 @@ class Organization(BitwardenBaseModel):
             .Data
         )
 
+    def _get_users_uuid(self, users_emails: list[str]) -> list[UUID]:
+        members_uuid = []
+        members_notfound = []
+        for email in users_emails:
+            user = self.user_search(email=email)
+            if user is None or user.Id is None:
+                members_notfound.append(email)
+            else:
+                members_uuid.append(user.Id)
+
+        if members_notfound:
+            raise ValueError(
+                f"Those specified members were not found : {members_notfound}"
+            )
+
+        return members_uuid
+
     def users(
         self,
         force_refresh: bool = False,
@@ -736,7 +804,7 @@ class Organization(BitwardenBaseModel):
 
     def _get_collections(self) -> list[OrganizationCollection]:
         resp = self.api_client.api_request(
-            "GET", f"api/organizations/{self.Id}/collections"
+            "GET", f"api/organizations/{self.Id}/collections/details"
         )
         res = ResplistBitwarden[OrganizationCollection].model_validate_json(
             resp.text,
@@ -748,6 +816,38 @@ class Organization(BitwardenBaseModel):
             collection.Name = decrypt(collection.Name, org_key).decode("utf-8")
         return res.Data
 
+    def _set_collection(self, coll: OrganizationCollection) -> None:
+        payload = {
+            "id": str(coll.Id),
+            "name": encrypt(2, coll.Name, self.key()),
+            "users": [
+                {
+                    "readOnly": c.ReadOnly,
+                    "hidePasswords": c.HidePasswords,
+                    "manage": c.Manage,
+                    "collectionId": str(c.CollectionId),
+                    "id": str(c.UserId),
+                }
+                for c in coll.Users
+            ],
+            "groups": [
+                {
+                    "readOnly": c.ReadOnly,
+                    "hidePasswords": c.HidePasswords,
+                    "manage": c.Manage,
+                    "collectionId": str(c.CollectionId),
+                    "id": str(c.GroupId),
+                }
+                for c in coll.Groups
+            ],
+            "external_id": coll.ExternalId,
+        }
+        self.api_client.api_request(
+            "PUT",
+            f"api/organizations/{self.Id}/collections/{coll.Id}",
+            json=payload,
+        )
+
     def collections(
         self, force_refresh: bool = False, as_dict: bool = False
     ) -> list[OrganizationCollection] | dict[str, OrganizationCollection]:
@@ -757,7 +857,9 @@ class Organization(BitwardenBaseModel):
             return {coll.Name: coll for coll in self._collections}
         return self._collections
 
-    def create_collection(self, name: str) -> OrganizationCollection:
+    def create_collection(self, name: str) -> OrganizationCollection | None:
+        if self.collection(name) is not None:
+            return None
         org_key = self.key()
         data = {
             "name": encrypt(2, name, self.key()),
@@ -778,22 +880,217 @@ class Organization(BitwardenBaseModel):
             self._collections = [res]
         return res
 
-    def delete_collection(self, collection_id: UUID):
+    def delete_collection(self, name: str | UUID):
+        coll = self.collection(name)
+        if coll is None:
+            return None
         resp = self.api_client.api_request(
             "DELETE",
-            f"api/organizations/{self.Id}/collections/{collection_id}",
+            f"api/organizations/{self.Id}/collections/{coll.Id}",
         )
         self._collections = self._get_collections()
         return resp
 
-    def collection(self, name) -> OrganizationCollection | None:
+    def collection(self, name: str | UUID) -> OrganizationCollection | None:
         self.collections()
         if self._collections is None:
             return None
         for collection in self._collections:
-            if collection.Name == name:
+            if name == collection.Name or name == collection.Id:
                 return collection
         return None
+
+    def rename_collection(self, oldname: str | UUID, newname: str) -> None:
+        coll = self.collection(oldname)
+        if coll is None:
+            raise ValueError(
+                f"Unable to rename collection '{oldname}' to '{newname}' as a"
+                f" collection '{newname}' already exist"
+            )
+        coll.Name = newname
+        self._set_collection(coll)
+
+    def add_collection_group_acl(
+        self,
+        collectionname: str,
+        groupname: str,
+        readonly: bool,
+        hidepasswords: bool,
+        manage: bool,
+    ) -> None:
+        collection = self.collection(collectionname)
+        if collection is None:
+            raise ValueError(
+                f"Specified collection '{collectionname}' doesn't exist"
+            )
+        group = self.group(groupname, with_members=True)
+        if group is None:
+            raise ValueError(f"Specified group '{groupname}' doesn't exist")
+        cur_group_ids = [g.GroupId for g in collection.Groups]
+        if group.Id in cur_group_ids:
+            raise ValueError(
+                f"Specified group '{groupname}' already exist in"
+                f" collection '{collectionname}' rights"
+            )
+
+        gc = CollectionGroup(
+            CollectionId=collection.Id,
+            GroupId=group.Id,
+            ReadOnly=readonly,
+            HidePasswords=hidepasswords,
+            Manage=manage,
+        )
+        collection.Groups.append(gc)
+        self._set_collection(collection)
+
+    def modify_collection_group_acl(
+        self,
+        collectionname: str,
+        groupname: str,
+        readonly: bool,
+        hidepasswords: bool,
+        manage: bool,
+    ) -> None:
+        collection = self.collection(collectionname)
+        if collection is None:
+            raise ValueError(
+                f"Specified collection '{collectionname}' doesn't exist"
+            )
+        group = self.group(groupname, with_members=True)
+        if group is None:
+            raise ValueError(f"Specified group '{groupname}' doesn't exist")
+
+        for gc in collection.Groups:
+            if group.Id == gc.GroupId:
+                break
+        else:
+            raise ValueError(
+                f"Specified group '{groupname}' doesn't exist in"
+                f" collection '{collectionname}' rights"
+            )
+
+        gc.ReadOnly = readonly
+        gc.HidePasswords = hidepasswords
+        gc.Manage = manage
+
+        self._set_collection(collection)
+
+    def remove_collection_group_acl(
+        self,
+        collectionname: str,
+        groupname: str,
+    ) -> None:
+        collection = self.collection(collectionname)
+        if collection is None:
+            raise ValueError(
+                f"Specified collection '{collectionname}' doesn't exist"
+            )
+        group = self.group(groupname, with_members=True)
+        if group is None:
+            raise ValueError(f"Specified group '{groupname}' doesn't exist")
+
+        for i in range(len(collection.Groups)):
+            if group.Id == collection.Groups[i].GroupId:
+                collection.Groups.pop(i)
+                break
+        else:
+            raise ValueError(
+                f"Specified group '{groupname}' doesn't exist in"
+                f" collection '{collectionname}' rights"
+            )
+
+        self._set_collection(collection)
+
+    def add_collection_user_acl(
+        self,
+        collectionname: str,
+        username: str,
+        readonly: bool,
+        hidepasswords: bool,
+        manage: bool,
+    ) -> None:
+        collection = self.collection(collectionname)
+        if collection is None:
+            raise ValueError(
+                f"Specified collection '{collectionname}' doesn't exist"
+            )
+        user = self.user_search(username)
+        if user is None:
+            raise ValueError(f"Specified user '{user}' doesn't exist")
+        cur_user_ids = [u.UserId for u in collection.Users]
+        if user.Id in cur_user_ids:
+            raise ValueError(
+                f"Specified user '{username}' already exist in"
+                f" collection '{collectionname}' rights"
+            )
+
+        uc = CollectionUser(
+            CollectionId=collection.Id,
+            UserId=user.Id,
+            ReadOnly=readonly,
+            HidePasswords=hidepasswords,
+            Manage=manage,
+        )
+        collection.Users.append(uc)
+        self._set_collection(collection)
+
+    def modify_collection_user_acl(
+        self,
+        collectionname: str,
+        username: str,
+        readonly: bool,
+        hidepasswords: bool,
+        manage: bool,
+    ) -> None:
+        collection = self.collection(collectionname)
+        if collection is None:
+            raise ValueError(
+                f"Specified collection '{collectionname}' doesn't exist"
+            )
+        user = self.user_search(username)
+        if user is None:
+            raise ValueError(f"Specified user '{user}' doesn't exist")
+
+        for uc in collection.Users:
+            if user.Id == uc.UserId:
+                break
+        else:
+            raise ValueError(
+                f"Specified user '{username}' doesn't exist in"
+                f" collection '{collectionname}' rights"
+            )
+
+        uc.ReadOnly = readonly
+        uc.HidePasswords = hidepasswords
+        uc.Manage = manage
+
+        self._set_collection(collection)
+
+    def remove_collection_user_acl(
+        self,
+        collectionname: str,
+        username: str,
+    ) -> None:
+        collection = self.collection(collectionname)
+        if collection is None:
+            raise ValueError(
+                f"Specified collection '{collectionname}' doesn't exist"
+            )
+        user = self.user_search(username)
+        if user is None:
+            raise ValueError(f"Specified user '{user}' doesn't exist")
+
+        for i in range(len(collection.Users)):
+            if user.Id == collection.Users[i].UserId:
+                collection.Users.pop(i)
+                break
+        else:
+            raise ValueError(
+                f"Specified user '{username}' doesn't exist in"
+                f" collection '{collectionname}' rights"
+            )
+
+        self._set_collection(collection)
 
     def _get_ciphers(self) -> list[CipherDetails]:
         resp = self.api_client.api_request(
@@ -811,6 +1108,172 @@ class Organization(BitwardenBaseModel):
             },
         )
         return res.Data
+
+    def _get_groups(self) -> list[GroupDetails]:
+        resp = self.api_client.api_request(
+            "GET",
+            f"api/organizations/{self.Id}/groups/details",
+        )
+        return (
+            ResplistBitwarden[GroupDetails]
+            .model_validate_json(
+                resp.text,
+                context={
+                    "parent_id": self.Id,
+                    "client": self.api_client,
+                },
+            )
+            .Data
+        )
+
+    def _set_group(self, group: GroupDetails) -> None:
+        payload = {
+            "id": str(group.Id),
+            "name": group.Name,
+            "external_id": group.ExternalId,
+            "access_all": group.AccessAll,
+            "collections": [
+                {
+                    "readOnly": c.ReadOnly,
+                    "hidePasswords": c.HidePasswords,
+                    "manage": c.Manage,
+                    "collectionId": str(c.CollectionId),
+                    "id": str(c.GroupId),
+                }
+                for c in group.Collections
+            ],
+            "users": [str(uid) for uid in group.Users],
+        }
+        self.api_client.api_request(
+            "PUT",
+            f"api/organizations/{self.Id}/groups/{group.Id}",
+            json=payload,
+        )
+
+    def add_group(self, name: str) -> None:
+        if self.group(name) is not None:
+            return
+
+        payload = {
+            "name": name,
+            "collections": [],
+            "users": [],
+        }
+        self.api_client.api_request(
+            "POST",
+            f"api/organizations/{self.Id}/groups",
+            json=payload,
+        )
+        self._groups = self._get_groups()
+
+    def rename_group(self, oldname: str, newname: str) -> None:
+        if self.group(newname) is not None:
+            raise ValueError(
+                f"Unable to rename group '{oldname}' to '{newname}' as a group"
+                f" '{newname}' already exist"
+            )
+
+        group = self.group(oldname, with_members=True)
+        if group is None:
+            raise ValueError(f"Specified group '{oldname}' doesn't exist")
+        group.Name = newname
+        self._set_group(group)
+        self._groups = self._get_groups()
+
+    def delete_group(self, name: str) -> None:
+        group = self.group(name)
+        if group is None:
+            return
+        self.api_client.api_request(
+            "DELETE", f"api/organizations/{self.Id}/groups/{group.Id}"
+        )
+        self._groups = self._get_groups()
+
+    def group(
+        self,
+        name: str | UUID,
+        with_members: bool = False,
+        force_refresh: bool = False,
+    ) -> GroupDetails | None:
+        self.groups(force_refresh=force_refresh)
+        if self._groups is None:
+            return None
+        for group in self._groups:
+            if name == group.Name or name == group.Id:
+                if with_members:
+                    group.Users = self.get_group_members(group)
+                return group
+        return None
+
+    def groups(
+        self, force_refresh: bool = False, as_dict: bool = False
+    ) -> list[GroupDetails] | dict[str, GroupDetails]:
+        if self._groups is None or force_refresh:
+            self._groups = self._get_groups()
+        if as_dict:
+            return {group.Name: group for group in self._groups}
+        return self._groups
+
+    def get_group_members(self, group: str | UUID | Group) -> list[UUID]:
+        _group = group if isinstance(group, Group) else self.group(group)
+        if _group is None:
+            raise ValueError(f"Specified group '{group}' doesn't exist")
+        resp = self.api_client.api_request(
+            "GET",
+            f"api/organizations/{self.Id}/groups/{_group.Id}/users",
+        )
+
+        return TypeAdapter(list[UUID]).validate_json(
+            resp.text,
+            context={
+                "parent_id": self.Id,
+                "group_id": _group.Id,
+                "client": self.api_client,
+            },
+        )
+
+    def add_group_members(
+        self,
+        groupname: str | UUID,
+        members: list[str],
+    ) -> None:
+        group = self.group(groupname, with_members=True)
+        if group is None:
+            raise ValueError(f"Specified group '{groupname}' doesn't exist")
+        members_uuid = self._get_users_uuid(members)
+        group.Users = group.Users + members_uuid
+        self._set_group(group)
+
+    def set_group_members(
+        self,
+        groupname: str | UUID,
+        members: list[str],
+    ) -> None:
+        group = self.group(groupname)
+        if group is None:
+            raise ValueError(f"Specified group '{groupname}' doesn't exist")
+        members_uuid = self._get_users_uuid(members)
+        group.Users = members_uuid
+        self._set_group(group)
+
+    def remove_group_members(
+        self,
+        groupname: str | UUID,
+        members: list[str],
+    ) -> None:
+        group = self.group(groupname, with_members=True)
+        if group is None:
+            raise ValueError(f"Specified group '{groupname}' doesn't exist")
+        members_uuid = self._get_users_uuid(members)
+        group.Users = list(set(group.Users).difference(members_uuid))
+        self._set_group(group)
+
+    def remove_all_group_members(self, groupname: str | UUID) -> None:
+        group = self.group(groupname)
+        if group is None:
+            raise ValueError(f"Specified group '{groupname}' doesn't exist")
+        group.Users = []
+        self._set_group(group)
 
     def ciphers(
         self, collection: UUID | None = None, force_refresh: bool = False

@@ -2,6 +2,7 @@ import unittest
 
 from pydantic import TypeAdapter
 from vaultwarden.models.bitwarden import (
+    GroupDetails,
     Organization,
     OrganizationCollection,
     ResplistBitwarden,
@@ -40,6 +41,27 @@ class TestModelCases(unittest.TestCase):
         )
         camel_collections = (
             ResplistBitwarden[OrganizationCollection]
+            .model_validate_json(camel_case_payload)
+            .Data
+        )
+        self.assertEqual(len(pascal_collections), len(camel_collections))
+        self.assertEqual(pascal_collections[0].Name, camel_collections[0].Name)
+        self.assertEqual(pascal_collections[1].Name, camel_collections[1].Name)
+
+    def test_groups(self):
+        pascal_case_payload = self.read_json_payload(
+            "tests/fixtures/test-organization/groups_pascal.json"
+        )
+        pascal_collections = (
+            ResplistBitwarden[GroupDetails]
+            .model_validate_json(pascal_case_payload)
+            .Data
+        )
+        camel_case_payload = self.read_json_payload(
+            "tests/fixtures/test-organization/groups_camel.json"
+        )
+        camel_collections = (
+            ResplistBitwarden[GroupDetails]
             .model_validate_json(camel_case_payload)
             .Data
         )
