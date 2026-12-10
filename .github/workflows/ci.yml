@@ -28,7 +28,7 @@ jobs:
         run: |
           temp_dir=$(mktemp -d)
           cp ${{ github.workspace }}/tests/fixtures/server/* $temp_dir
-          docker run -d --name vaultwarden -v $temp_dir:/data  --env I_REALLY_WANT_VOLATILE_STORAGE=true --env ADMIN_TOKEN=admin  --restart unless-stopped -p 80:80 vaultwarden/server:${{ matrix.vaultwarden-version }}
+          docker run -d --name vaultwarden -v $temp_dir:/data  --env I_REALLY_WANT_VOLATILE_STORAGE=true --env ADMIN_TOKEN=admin --env ORG_GROUPS_ENABLED=true --restart unless-stopped -p 80:80 vaultwarden/server:${{ matrix.vaultwarden-version }}
       - name: Run tests
         run: |
           hatch run +py=${{ matrix.py || matrix.python-version }} test:with-coverage
