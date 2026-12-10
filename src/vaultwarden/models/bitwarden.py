@@ -1022,7 +1022,7 @@ class Organization(BitwardenBaseModel):
             )
         user = self.user_search(username)
         if user is None:
-            raise ValueError(f"Specified user '{user}' doesn't exist")
+            raise ValueError(f"Specified user '{username}' doesn't exist")
         cur_user_ids = [u.UserId for u in collection.Users]
         if user.Id in cur_user_ids:
             raise ValueError(
@@ -1055,7 +1055,7 @@ class Organization(BitwardenBaseModel):
             )
         user = self.user_search(username)
         if user is None:
-            raise ValueError(f"Specified user '{user}' doesn't exist")
+            raise ValueError(f"Specified user '{username}' doesn't exist")
 
         for uc in collection.Users:
             if user.Id == uc.UserId:
@@ -1084,7 +1084,7 @@ class Organization(BitwardenBaseModel):
             )
         user = self.user_search(username)
         if user is None:
-            raise ValueError(f"Specified user '{user}' doesn't exist")
+            raise ValueError(f"Specified user '{username}' doesn't exist")
 
         for i in range(len(collection.Users)):
             if user.Id == collection.Users[i].UserId:
