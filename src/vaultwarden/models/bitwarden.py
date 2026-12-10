@@ -901,11 +901,17 @@ class Organization(BitwardenBaseModel):
         return None
 
     def rename_collection(self, oldname: str | UUID, newname: str) -> None:
+        dstcoll = self.collection(newname)
+        if dstcoll is not None:
+            raise ValueError(
+                f"Unable to rename collection '{oldname}' to '{newname}' as a"
+                f" collection '{newname}' already exist"
+            )
         coll = self.collection(oldname)
         if coll is None:
             raise ValueError(
                 f"Unable to rename collection '{oldname}' to '{newname}' as a"
-                f" collection '{newname}' already exist"
+                f" collection '{oldname}' doesn't exist"
             )
         coll.Name = newname
         self._set_collection(coll)
